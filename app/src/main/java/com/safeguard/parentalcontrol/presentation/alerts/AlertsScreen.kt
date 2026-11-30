@@ -415,8 +415,10 @@ private fun AlertCard(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = alert.alertType.name.replace("_", " ").lowercase()
-                                .replaceFirstChar { it.uppercase() },
+                            // The alert's own label, not its transport type: several unrelated
+                            // events share one alert_type, so the type alone mislabels them.
+                            text = AlertLabels.labelResFor(alert)?.let { stringResource(it) }
+                                ?: AlertLabels.fallbackLabel(alert),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

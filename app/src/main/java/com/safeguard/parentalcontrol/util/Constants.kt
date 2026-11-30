@@ -17,6 +17,11 @@ object Constants {
     const val KEY_DEVICE_NAME = "device_name"
     const val KEY_IS_LOGGED_IN = "is_logged_in"
     const val KEY_IS_DEVICE_REGISTERED = "is_device_registered"
+    // Set when the backend has told this install its device row is deactivated and
+    // re-registering it did not succeed. Nothing device-authenticated can be delivered
+    // until the child signs in again. Cleared by a successful registration and by
+    // clearAll() on logout.
+    const val KEY_DEVICE_NEEDS_REREGISTRATION = "device_needs_reregistration"
     // Set once the backend confirms this child account has at least one linked parent
     // (family link). Gates whether child monitoring may start; refreshed from
     // GET /family/parents at service start. Cleared on logout by clearAll().
@@ -24,6 +29,12 @@ object Constants {
     // Set once the parent acknowledges the in-app monitoring disclosure. Gates every
     // monitoring service start (Google Play Prominent Disclosure & Consent).
     const val KEY_MONITORING_CONSENT_GRANTED = "monitoring_consent_granted"
+    // Set only when the parent taps "Agree & continue" on the dedicated Safe Browsing (VPN)
+    // disclosure. Separate from the monitoring consent; gates every VPN start (Google Play
+    // VpnService policy). Never set automatically. Cleared on logout by clearAll().
+    const val KEY_VPN_DISCLOSURE_ACCEPTED = "vpn_disclosure_accepted"
+    // Epoch ms of the last "Safe Browsing needs approval" notification (24 h throttle).
+    const val KEY_VPN_APPROVAL_NOTIFIED_AT = "vpn_approval_notified_at"
     // Salted SHA-256 of the parent's review PIN (+ its salt). Gates the on-device
     // flagged-photo / flagged-text review so the child cannot open them. Never leaves
     // the device; cleared on logout by clearAll().
@@ -40,6 +51,12 @@ object Constants {
     // only backed up (copy-only). Written only after parent-PIN verification (enforced at the
     // UI layer). Read fresh on every violation. Cleared on logout by clearAll().
     const val KEY_MAXIMUM_PROTECTION_ENABLED = "maximum_protection_enabled"
+
+    // Gallery (MediaStore) image scanning: MediaFileObserver + ImageScanWorker, and the setup,
+    // consent and settings UI that only exists for it. Off because the app no longer declares
+    // READ_MEDIA_IMAGES (Google Play photo/video permission policy). Turning this back on also
+    // needs the permission re-declared in the manifest and an approved Play declaration.
+    const val GALLERY_SCAN_ENABLED = false
     // Signed-in user's display name, captured at login/registration. Attached to every alert
     // this device reports so the parent's notification can name the child. Cleared on logout.
     const val KEY_USER_FULL_NAME = "user_full_name"
@@ -66,6 +83,7 @@ object Constants {
     const val EXTRA_DEVICE_NAME = "nav_device_name"
     const val EXTRA_ALERT_ID = "nav_alert_id"
     const val NAV_TARGET_ALERTS = "alerts"
+    const val NAV_TARGET_VPN_DISCLOSURE = "vpn_disclosure"
 
     // Sync Intervals (milliseconds)
     const val SYNC_INTERVAL_MINUTES = 5L // Reduced for testing (production: 15L)
@@ -89,6 +107,7 @@ object Constants {
     const val NOTIFICATION_ID_BEDTIME = 5002
     const val NOTIFICATION_ID_APP_BLOCKED = 5003
     const val NOTIFICATION_ID_ACCESSIBILITY_DISABLED = 5004
+    const val NOTIFICATION_ID_VPN_APPROVAL = 5005
 
     // Request Codes
     const val REQUEST_CODE_USAGE_ACCESS = 100

@@ -20,6 +20,7 @@ import android.telephony.TelephonyManager
 import androidx.core.app.NotificationCompat
 import com.safeguard.parentalcontrol.R
 import com.safeguard.parentalcontrol.SafeGuardApplication
+import com.safeguard.parentalcontrol.data.remote.NetworkResult
 import com.safeguard.parentalcontrol.data.repository.AlertRepository
 import com.safeguard.parentalcontrol.data.repository.DeviceRepository
 import com.safeguard.parentalcontrol.data.repository.FamilyRepository
@@ -28,6 +29,7 @@ import com.safeguard.parentalcontrol.data.repository.ScreenTimeRulesRepository
 import com.safeguard.parentalcontrol.presentation.MainActivity
 import com.safeguard.parentalcontrol.presentation.lockscreen.LockOverlayController
 import com.safeguard.parentalcontrol.presentation.lockscreen.LockScreenActivity
+import com.safeguard.parentalcontrol.util.AppLockPipe
 import com.safeguard.parentalcontrol.util.Constants
 import com.safeguard.parentalcontrol.util.LocaleHelper
 import com.safeguard.parentalcontrol.util.PreferencesManager
@@ -324,6 +326,23 @@ class MonitoringService : Service() {
      * Includes real-time FileObserver and periodic MediaStore scanning.
      */
     private fun startImageMonitoring() {
+        // Gallery scanning reads MediaStore, which needs READ_MEDIA_IMAGES. The app no longer
+        // declares it (Google Play photo/video permission policy), so the scan is off behind
+        // Constants.GALLERY_SCAN_ENABLED and also refuses to run without the runtime permission.
+        if (!Constants.GALLERY_SCAN_ENABLED || !hasGalleryReadPermission()) {
+            if (!galleryScanDisabledLogged) {
+                galleryScanDisabledLogged = true
+                // Log.w, not Log.i: proguard-rules.pro strips Log.i from release builds.
+                android.util.Log.w(
+                    "ImageMonitor",
+                    "gallery scan disabled for this release " +
+                        "(flag=${Constants.GALLERY_SCAN_ENABLED}, permission=${hasGalleryReadPermission()})"
+                )
+            }
+            // Existing installs may still have the periodic scan scheduled from an older version.
+            ImageScanWorker.cancel(this)
+            return
+        }
         try {
             // Start real-time file observer for camera/downloads
             mediaFileObserver.startWatching()
@@ -534,8 +553,19 @@ class MonitoringService : Service() {
         heartbeatJob = serviceScope.launch {
             while (isActive) {
                 try {
-                    deviceRepository.syncDevice()
-                    Timber.d("MonitoringService: heartbeat sent")
+                    // A rejected heartbeat used to log as a sent one: syncDevice reports failure
+                    // in its return value and only throws on a crash, so the one signal that the
+                    // parent would read this device as offline was being printed as a success.
+                    when (val result = deviceRepository.syncDevice()) {
+                        is NetworkResult.Success ->
+                            Timber.d("MonitoringService: heartbeat sent")
+                        is NetworkResult.Error ->
+                            AppLockPipe.w(
+                                "HEARTBEAT rejected http=${result.code ?: -1} " +
+                                    "- parent will read this device as offline"
+                            )
+                        is NetworkResult.Loading -> Unit
+                    }
                 } catch (e: Exception) {
                     Timber.w(e, "MonitoringService: heartbeat failed")
                 }
@@ -580,18 +610,28 @@ class MonitoringService : Service() {
 
             var loopCount = 0
             var lastRulesRefreshTime = System.currentTimeMillis()
-            val rulesRefreshIntervalMs = 90 * 1000L // Refresh rules every 90s (ISSUE-023: cut parent->child propagation latency; no push yet)
+            // Refresh rules every 30s. A parent who locks an app expects it locked now, and
+            // with no rules push yet this interval *is* the propagation delay: the enforcement
+            // tick below reacts within 3s once the new list has landed.
+            val rulesRefreshIntervalMs = 30 * 1000L
 
             while (isActive) {
                 try {
                     loopCount++
 
-                    // Periodically refresh rules from server
+                    // Periodically refresh rules from server. The id is re-read rather than
+                    // taken from the value captured at loop start, because a rejected device
+                    // record can be reconciled to a different id while this loop runs and the
+                    // refresh must follow it there instead of asking for the dead one forever.
                     val now = System.currentTimeMillis()
-                    if (now - lastRulesRefreshTime > rulesRefreshIntervalMs && deviceDbId > 0) {
-                        Timber.d("ENFORCEMENT: Periodic rules refresh (every 5 min)...")
+                    val currentDeviceDbId = deviceRepository.getCurrentDeviceId()
+                    if (now - lastRulesRefreshTime > rulesRefreshIntervalMs && currentDeviceDbId > 0) {
+                        Timber.d("ENFORCEMENT: Periodic rules refresh...")
                         try {
-                            screenTimeRulesRepository.getCachedRules(deviceDbId, forceRefresh = true)
+                            screenTimeRulesRepository.getCachedRules(
+                                currentDeviceDbId,
+                                forceRefresh = true
+                            )
                             lastRulesRefreshTime = now
                         } catch (e: Exception) {
                             Timber.e(e, "ENFORCEMENT: Periodic rules refresh failed")
@@ -1310,7 +1350,22 @@ class MonitoringService : Service() {
             .build()
     }
 
+    /** Runtime read permission the gallery scan needs on this Android version. */
+    private fun hasGalleryReadPermission(): Boolean {
+        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            android.Manifest.permission.READ_MEDIA_IMAGES
+        } else {
+            android.Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return androidx.core.content.ContextCompat.checkSelfPermission(this, permission) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+
     companion object {
+        /** Log the "gallery scan disabled" line once per process, not on every service start. */
+        @Volatile
+        private var galleryScanDisabledLogged = false
+
         const val ACTION_STOP = "com.safeguard.parentalcontrol.STOP_MONITORING"
         const val ACTION_SYNC_NOW = "com.safeguard.parentalcontrol.SYNC_NOW"
         private const val NOTIFICATION_ID_LOCK_SCREEN = 2001

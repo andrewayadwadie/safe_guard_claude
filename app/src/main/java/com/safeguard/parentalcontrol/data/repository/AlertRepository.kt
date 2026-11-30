@@ -11,6 +11,7 @@ import com.safeguard.parentalcontrol.R
 import com.safeguard.parentalcontrol.data.local.PendingAlertStore
 import com.safeguard.parentalcontrol.data.model.*
 import com.safeguard.parentalcontrol.data.remote.ApiService
+import com.safeguard.parentalcontrol.data.remote.DeviceTokenRejection
 import com.safeguard.parentalcontrol.data.remote.NetworkResult
 import com.safeguard.parentalcontrol.data.remote.safeApiCall
 import com.safeguard.parentalcontrol.util.AlertPipe
@@ -136,7 +137,40 @@ class AlertRepository @Inject constructor(
                 "evidence=${if (evidenceData == null) "none" else "attached"}"
         )
 
-        val result = safeApiCall { apiService.createAlert(request, deviceToken) }
+        // What was last actually sent. The queue below must hold the pairing the backend saw,
+        // not the one this call started with: a credential recovery can change both the token
+        // and the device row id mid-call. Typed and assigned outside the request lambdas, which
+        // may not capture a variable they would otherwise have to smart-cast.
+        var outgoing: AlertCreate = request
+        var outgoingToken: String = deviceToken
+        var result = safeApiCall { apiService.createAlert(request, deviceToken) }
+
+        // A 403 on this route is about the credential, not the alert. "Device is inactive" means
+        // another account claimed this handset and the token belongs to a row that no longer
+        // serves: recoverable exactly once, and worth retrying immediately because the evidence
+        // this alert carries is what the parent is waiting for. Anything else about the 403 is
+        // left alone - see DeviceRepository.handleDeviceTokenRejection.
+        (result as? NetworkResult.Error)?.let { error ->
+            if (deviceRepository.handleDeviceTokenRejection(error.code, error.message)) {
+                val freshToken = deviceRepository.ensureDeviceToken()
+                // The recovery registered a NEW device row, so the retry has to name that row:
+                // re-sending the id this alert was built with would be refused for a different
+                // reason and the alert would be dropped as non-retryable.
+                val freshDeviceId = preferencesManager.deviceDbId
+                if (freshToken != null && freshDeviceId != -1) {
+                    AlertPipe.w(
+                        "POST 403 inactive -> re-registered as device_id=$freshDeviceId, retrying once"
+                    )
+                    val retryRequest = request.copy(
+                        deviceId = freshDeviceId,
+                        metadata = enrich(metadata, freshDeviceId)
+                    )
+                    outgoing = retryRequest
+                    outgoingToken = freshToken
+                    result = safeApiCall { apiService.createAlert(retryRequest, freshToken) }
+                }
+            }
+        }
 
         result.onSuccess {
             Timber.d("Alert created: $title (${alertType.name})")
@@ -144,8 +178,12 @@ class AlertRepository @Inject constructor(
         }
 
         result.onError { errorMessage, code ->
-            if (isRetryable(code)) {
-                pendingAlertStore.enqueue(request, deviceToken)
+            // Held, not dropped, when the only thing standing in the way is a credential a
+            // re-login will restore. The queue is replayed with whatever token is in force at
+            // the time, so an alert raised while this device could not report still reaches the
+            // parent afterwards instead of being lost as a plain 4xx rejection.
+            if (isRetryable(code) || isRecoverableCredentialFailure(code, errorMessage)) {
+                pendingAlertStore.enqueue(outgoing, outgoingToken)
                 PendingAlertWorker.enqueueImmediate(context)
                 Timber.w("Alert delivery failed (code=$code); held for retry: $errorMessage")
                 AlertPipe.w("POST FAILED status=${code ?: "no-response"} body=$errorMessage -> queued for retry")
@@ -194,6 +232,18 @@ class AlertRepository @Inject constructor(
         else -> false                 // 4xx rejection, or a 2xx with an unusable body
     }
 
+    /**
+     * A refusal that says nothing about the alert, only about this device's credential.
+     *
+     * `403 Device is inactive` is answered when the row the token belongs to was deactivated -
+     * another child account signed in on this handset. The alert itself is perfectly valid, and
+     * a sign-in makes it deliverable, so it is worth holding. `Device is suspended` is NOT:
+     * the parent switched that device off deliberately, and a queue that drained the moment it
+     * came back would deliver a backlog of reports the parent chose not to receive.
+     */
+    internal fun isRecoverableCredentialFailure(code: Int?, message: String?): Boolean =
+        DeviceTokenRejection.classify(code, message) == DeviceTokenRejection.INACTIVE
+
     // ========== Durable delivery ==========
 
     /**
@@ -223,7 +273,34 @@ class AlertRepository @Inject constructor(
                 // a row queued before the device token was ever stored carries an unusable value,
                 // and replaying that guarantees a rejection the alert does not deserve.
                 val deviceToken = deviceRepository.ensureDeviceToken() ?: entity.deviceToken
-                val result = safeApiCall { apiService.createAlertRaw(payload, deviceToken) }
+                // Re-stamp the device row this alert belongs to. A row queued before this
+                // handset was claimed by another account carries the previous device_id, and
+                // the token now in force authenticates only the current row - replaying the
+                // old pairing would be refused for a reason the alert did nothing to earn.
+                val currentDeviceId = preferencesManager.deviceDbId
+                if (currentDeviceId != -1 && payload.get("device_id")?.asInt != currentDeviceId) {
+                    AlertPipe.w(
+                        "QUEUE row=${entity.id} device_id " +
+                            "${payload.get("device_id")?.asInt} -> $currentDeviceId before replay"
+                    )
+                    payload.addProperty("device_id", currentDeviceId)
+                }
+
+                var result = safeApiCall { apiService.createAlertRaw(payload, deviceToken) }
+
+                // Same credential recovery the live path does, so a queue that filled up while
+                // this device's row was deactivated drains once instead of being dropped row by
+                // row as "4xx, not retryable".
+                (result as? NetworkResult.Error)?.let { error ->
+                    if (deviceRepository.handleDeviceTokenRejection(error.code, error.message)) {
+                        val freshToken = deviceRepository.ensureDeviceToken()
+                        val freshDeviceId = preferencesManager.deviceDbId
+                        if (freshToken != null && freshDeviceId != -1) {
+                            payload.addProperty("device_id", freshDeviceId)
+                            result = safeApiCall { apiService.createAlertRaw(payload, freshToken) }
+                        }
+                    }
+                }
 
                 when {
                     result.isSuccess -> {
@@ -231,7 +308,11 @@ class AlertRepository @Inject constructor(
                         delivered++
                         AlertPipe.i("QUEUE delivered held alert row=${entity.id} attempts=${entity.attemptCount + 1}")
                     }
-                    !isRetryable((result as? NetworkResult.Error)?.code) -> {
+                    !isRetryable((result as? NetworkResult.Error)?.code) &&
+                        !isRecoverableCredentialFailure(
+                            (result as? NetworkResult.Error)?.code,
+                            result.errorMessageOrNull()
+                        ) -> {
                         // The backend will never accept this payload; holding it forever
                         // would stall every alert queued behind it.
                         Timber.w("Dropping rejected pending alert ${entity.id}: ${result.errorMessageOrNull()}")

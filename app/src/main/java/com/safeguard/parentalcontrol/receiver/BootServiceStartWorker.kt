@@ -46,7 +46,7 @@ class BootServiceStartWorker @AssistedInject constructor(
             Timber.d("Monitoring service started via WorkManager")
 
             // Also start VPN content filtering if enabled
-            if (preferencesManager.isContentFilteringEnabled) {
+            if (preferencesManager.isContentFilteringEnabled && com.safeguard.parentalcontrol.util.VpnConsentGate.allowStart(appContext, "BootServiceStartWorker")) {
                 try {
                     val vpnIntent = Intent(appContext, ContentFilterVpnService::class.java)
 

@@ -39,6 +39,7 @@ import com.safeguard.parentalcontrol.presentation.components.ParentPinDialog
 import com.safeguard.parentalcontrol.presentation.components.ParentPinViewModel
 import com.safeguard.parentalcontrol.presentation.designsystem.mirrorInRtl
 import com.safeguard.parentalcontrol.util.AccountDeletionLinks
+import com.safeguard.parentalcontrol.util.Constants
 import com.safeguard.parentalcontrol.util.LocaleHelper
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -338,34 +339,39 @@ fun SettingsScreen(
                         onClick = onNavigateToTextReview
                     )
 
-                    // Maximum Protection toggle. Tapping does NOT flip the switch directly:
-                    // it records the desired value and opens the parent-PIN dialog. Only a
-                    // correct PIN applies the change (via viewModel.setMaximumProtection). The
-                    // Switch binds solely to uiState, so a wrong/cancelled PIN leaves it as-is.
-                    Divider(modifier = Modifier.padding(horizontal = 16.dp))
-                    SettingsToggleItem(
-                        icon = Icons.Default.Security,
-                        title = stringResource(R.string.settings_maximum_protection),
-                        subtitle = if (uiState.needsFolderAccessForBlur) {
-                            stringResource(R.string.settings_maximum_protection_needs_folders)
-                        } else {
-                            stringResource(R.string.settings_maximum_protection_desc)
-                        },
-                        checked = uiState.isMaximumProtectionEnabled,
-                        onCheckedChange = { desired -> pendingMaxProtectionChange = desired }
-                    )
-
-                    // Blurring also needs permission for the picture folders, granted once through
-                    // the system picker. Without it the switch above would read "on" while nothing
-                    // was actually being blurred, so the parent is sent to finish the job rather
-                    // than left with a setting that does nothing.
-                    if (uiState.needsFolderAccessForBlur) {
-                        SettingsItem(
-                            icon = Icons.Default.Folder,
-                            title = stringResource(R.string.permissions_folder_title),
-                            subtitle = stringResource(R.string.permissions_folder_desc),
-                            onClick = onNavigateToPermissionsSetup
+                    // Maximum Protection blurs photos found by the gallery scan, so it is hidden
+                    // while that scan is off (Constants.GALLERY_SCAN_ENABLED): a switch with
+                    // nothing behind it would mislead the parent.
+                    if (Constants.GALLERY_SCAN_ENABLED) {
+                        // Maximum Protection toggle. Tapping does NOT flip the switch directly:
+                        // it records the desired value and opens the parent-PIN dialog. Only a
+                        // correct PIN applies the change (via viewModel.setMaximumProtection). The
+                        // Switch binds solely to uiState, so a wrong/cancelled PIN leaves it as-is.
+                        Divider(modifier = Modifier.padding(horizontal = 16.dp))
+                        SettingsToggleItem(
+                            icon = Icons.Default.Security,
+                            title = stringResource(R.string.settings_maximum_protection),
+                            subtitle = if (uiState.needsFolderAccessForBlur) {
+                                stringResource(R.string.settings_maximum_protection_needs_folders)
+                            } else {
+                                stringResource(R.string.settings_maximum_protection_desc)
+                            },
+                            checked = uiState.isMaximumProtectionEnabled,
+                            onCheckedChange = { desired -> pendingMaxProtectionChange = desired }
                         )
+
+                        // Blurring also needs permission for the picture folders, granted once
+                        // through the system picker. Without it the switch above would read "on"
+                        // while nothing was actually being blurred, so the parent is sent to finish
+                        // the job rather than left with a setting that does nothing.
+                        if (uiState.needsFolderAccessForBlur) {
+                            SettingsItem(
+                                icon = Icons.Default.Folder,
+                                title = stringResource(R.string.permissions_folder_title),
+                                subtitle = stringResource(R.string.permissions_folder_desc),
+                                onClick = onNavigateToPermissionsSetup
+                            )
+                        }
                     }
                 }
             }

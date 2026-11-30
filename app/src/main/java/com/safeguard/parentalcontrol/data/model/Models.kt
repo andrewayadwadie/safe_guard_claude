@@ -897,55 +897,82 @@ data class AppLimitRequest(
  */
 enum class SocialMediaPlatform(
     val displayName: String,
-    val domains: List<String>
+    val domains: List<String>,
+    val packages: List<String>
 ) {
     FACEBOOK(
         displayName = "Facebook",
-        domains = listOf("facebook.com", "fb.com", "fbcdn.net", "fbsbx.com", "facebook.net", "messenger.com", "m.me")
+        domains = listOf("facebook.com", "fb.com", "fbcdn.net", "fbsbx.com", "facebook.net", "messenger.com", "m.me"),
+        packages = listOf("com.facebook.katana", "com.facebook.lite", "com.facebook.orca", "com.facebook.mlite")
     ),
     INSTAGRAM(
         displayName = "Instagram",
-        domains = listOf("instagram.com", "cdninstagram.com", "ig.me")
+        domains = listOf("instagram.com", "cdninstagram.com", "ig.me"),
+        packages = listOf("com.instagram.android", "com.instagram.lite")
     ),
     TWITTER(
         displayName = "X (Twitter)",
-        domains = listOf("twitter.com", "x.com", "twimg.com", "t.co", "tweetdeck.com")
+        domains = listOf("twitter.com", "x.com", "twimg.com", "t.co", "tweetdeck.com"),
+        packages = listOf("com.twitter.android", "com.twitter.android.lite")
     ),
     TIKTOK(
         displayName = "TikTok",
-        domains = listOf("tiktok.com", "tiktokcdn.com", "tiktokv.com", "musical.ly", "byteoversea.com", "ibytedtos.com", "tiktokcdn-us.com")
+        domains = listOf("tiktok.com", "tiktokcdn.com", "tiktokv.com", "musical.ly", "byteoversea.com", "ibytedtos.com", "tiktokcdn-us.com"),
+        packages = listOf(
+            "com.zhiliaoapp.musically",
+            "com.zhiliaoapp.musically.go",
+            "com.ss.android.ugc.trill"
+        )
     ),
     SNAPCHAT(
         displayName = "Snapchat",
-        domains = listOf("snapchat.com", "snap.com", "snapkit.com", "sc-cdn.net", "snapads.com")
+        domains = listOf("snapchat.com", "snap.com", "snapkit.com", "sc-cdn.net", "snapads.com"),
+        packages = listOf("com.snapchat.android")
     ),
     YOUTUBE(
         displayName = "YouTube",
-        domains = listOf("youtube.com", "youtu.be", "ytimg.com", "googlevideo.com", "yt.be")
+        domains = listOf("youtube.com", "youtu.be", "ytimg.com", "googlevideo.com", "yt.be"),
+        packages = listOf(
+            "com.google.android.youtube",
+            "com.google.android.youtube.go",
+            "com.google.android.apps.youtube.music",
+            "com.google.android.apps.youtube.kids",
+            "com.google.android.apps.youtube.creator"
+        )
     ),
     REDDIT(
         displayName = "Reddit",
-        domains = listOf("reddit.com", "redd.it", "redditstatic.com", "redditmedia.com")
+        domains = listOf("reddit.com", "redd.it", "redditstatic.com", "redditmedia.com"),
+        packages = listOf("com.reddit.frontpage")
     ),
     DISCORD(
         displayName = "Discord",
-        domains = listOf("discord.com", "discord.gg", "discordapp.com", "discordapp.net")
+        domains = listOf("discord.com", "discord.gg", "discordapp.com", "discordapp.net"),
+        packages = listOf("com.discord")
     ),
     WHATSAPP(
         displayName = "WhatsApp",
-        domains = listOf("whatsapp.com", "whatsapp.net", "wa.me")
+        domains = listOf("whatsapp.com", "whatsapp.net", "wa.me"),
+        packages = listOf("com.whatsapp", "com.whatsapp.w4b")
     ),
     TELEGRAM(
         displayName = "Telegram",
-        domains = listOf("telegram.org", "telegram.me", "t.me")
+        domains = listOf("telegram.org", "telegram.me", "t.me"),
+        packages = listOf(
+            "org.telegram.messenger",
+            "org.telegram.messenger.web",
+            "org.thunderdog.challegram"
+        )
     ),
     PINTEREST(
         displayName = "Pinterest",
-        domains = listOf("pinterest.com", "pinimg.com")
+        domains = listOf("pinterest.com", "pinimg.com"),
+        packages = listOf("com.pinterest")
     ),
     LINKEDIN(
         displayName = "LinkedIn",
-        domains = listOf("linkedin.com", "licdn.com")
+        domains = listOf("linkedin.com", "licdn.com"),
+        packages = listOf("com.linkedin.android")
     );
 
     companion object {
@@ -954,6 +981,33 @@ enum class SocialMediaPlatform(
          */
         fun getDomainsForPlatforms(platforms: List<SocialMediaPlatform>): List<String> {
             return platforms.flatMap { it.domains }
+        }
+
+        /**
+         * Every app package belonging to [platforms].
+         *
+         * Blocking a platform means blocking the apps that *are* that platform on the handset,
+         * not only its web domains. The two are separate enforcement paths: domains are filtered
+         * by DNS, packages are matched by the child's enforcement loop, and a child who opens the
+         * installed app never touches a blocked domain at all.
+         */
+        fun getPackagesForPlatforms(platforms: Collection<SocialMediaPlatform>): List<String> =
+            platforms.flatMap { it.packages }.distinct()
+
+        /**
+         * Which platforms are locked, judged by the blocked-app list.
+         *
+         * One package is enough. An app list can legitimately hold a subset - the parent may have
+         * unlocked a single variant from the screen-time screen - and a platform the child can
+         * still open through any of its packages is not what the dashboard switch promises, so
+         * [getPackagesForPlatforms] is re-sent on every lock to close such gaps.
+         */
+        fun getLockedPlatforms(blockedPackages: List<String>?): Set<SocialMediaPlatform> {
+            if (blockedPackages.isNullOrEmpty()) return emptySet()
+            val blockedSet = blockedPackages.toSet()
+            return values().filter { platform ->
+                platform.packages.any { pkg -> blockedSet.contains(pkg) }
+            }.toSet()
         }
 
         /**

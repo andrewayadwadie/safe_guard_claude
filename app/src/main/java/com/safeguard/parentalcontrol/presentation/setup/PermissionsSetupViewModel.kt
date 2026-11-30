@@ -19,12 +19,14 @@ import com.safeguard.parentalcontrol.service.ContentFilterVpnService
 import android.net.Uri
 import com.safeguard.parentalcontrol.util.AccessibilityServiceHelper
 import com.safeguard.parentalcontrol.util.BlurEnforcement
+import com.safeguard.parentalcontrol.util.Constants
 import com.safeguard.parentalcontrol.util.ImageProtectionStatus
 import com.safeguard.parentalcontrol.util.ImageProtectionStatusResolver
 import com.safeguard.parentalcontrol.util.LocaleHelper
 import com.safeguard.parentalcontrol.util.MediaReadAccess
 import com.safeguard.parentalcontrol.util.MediaWriteAccess
 import com.safeguard.parentalcontrol.util.PreferencesManager
+import com.safeguard.parentalcontrol.util.VpnConsentGate
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -75,7 +77,6 @@ data class PermissionsSetupUiState(
  * Events that require Activity interaction
  */
 sealed class PermissionsSetupEvent {
-    data class RequestVpnPermission(val prepareIntent: Intent) : PermissionsSetupEvent()
     object RequestPhoneStatePermission : PermissionsSetupEvent()
 
     /**
@@ -158,7 +159,11 @@ class PermissionsSetupViewModel @Inject constructor(
         val overlayEnabled = Settings.canDrawOverlays(context)
         val notificationsEnabled = hasNotificationPermission()
         val batteryOptimizationDisabled = isBatteryOptimizationDisabled()
-        val vpnPermissionGranted = hasVpnPermission()
+        // Safe Browsing counts as on only with the dedicated VPN consent, the OS VPN permission
+        // AND the VPN actually running (feature 018). A device that holds the OS permission from
+        // before the VPN disclosure existed, but has no VPN consent, shows as off.
+        val vpnAllowed = preferencesManager.vpnDisclosureAccepted && hasVpnPermission()
+        val safeBrowsingOn = vpnAllowed && ContentFilterVpnService.isVpnRunning(context)
         val phoneStatePermissionGranted = hasPhoneStatePermission()
         val imageProtection = resolveImageProtection()
         // The media row is satisfied when photos can actually be read. Blurring is a separate,
@@ -170,15 +175,18 @@ class PermissionsSetupViewModel @Inject constructor(
         // - Usage Stats (for screen time tracking)
         // - Overlay (for lock screen on Android 10+)
         // - Battery optimization disabled (to prevent service being killed)
-        // - VPN (for content filtering)
         // - Phone state (for allowing calls during bedtime) - required on API 31+
-        // - Media (for image analysis/sexting prevention) - required on API 33+
+        // - Media (for image analysis/sexting prevention) - only while the gallery scan is enabled;
+        //   the photo permission is no longer declared, so it is not required (or shown) now
+        // Safe Browsing (VPN) is NOT required: it has its own disclosure and consent, and
+        // declining it must not block setup or show the incomplete notice (feature 018, FR-009).
         val allRequired = if (isParent) {
             true // Parents don't need special permissions
         } else {
             accessibilityEnabled && usageStatsEnabled && overlayEnabled &&
-            batteryOptimizationDisabled && vpnPermissionGranted &&
-            phoneStatePermissionGranted && mediaPermissionGranted
+            batteryOptimizationDisabled &&
+            phoneStatePermissionGranted &&
+            (!Constants.GALLERY_SCAN_ENABLED || mediaPermissionGranted)
         }
 
         _uiState.update { state ->
@@ -189,14 +197,14 @@ class PermissionsSetupViewModel @Inject constructor(
                 overlayEnabled = overlayEnabled,
                 notificationsEnabled = notificationsEnabled,
                 batteryOptimizationDisabled = batteryOptimizationDisabled,
-                vpnPermissionGranted = vpnPermissionGranted,
+                vpnPermissionGranted = safeBrowsingOn,
                 phoneStatePermissionGranted = phoneStatePermissionGranted,
                 mediaPermissionGranted = mediaPermissionGranted,
                 isParent = isParent,
                 allRequiredPermissionsGranted = allRequired,
                 imageProtection = imageProtection,
                 // Only worth saying once the parent has actually asked for blurring, and only once.
-                showDownloadBlurNotice = !isParent &&
+                showDownloadBlurNotice = !isParent && Constants.GALLERY_SCAN_ENABLED &&
                     imageProtection.blur == BlurEnforcement.ACTIVE &&
                     !preferencesManager.downloadBlurNoticeShown
             )
@@ -205,14 +213,14 @@ class PermissionsSetupViewModel @Inject constructor(
         Timber.d("$TAG: Permissions checked - accessibility=$accessibilityEnabled, " +
                 "usageStats=$usageStatsEnabled, overlay=$overlayEnabled, " +
                 "notifications=$notificationsEnabled, batteryOpt=$batteryOptimizationDisabled, " +
-                "vpn=$vpnPermissionGranted, phoneState=$phoneStatePermissionGranted, " +
+                "vpn=$safeBrowsingOn, phoneState=$phoneStatePermissionGranted, " +
                 "media=$mediaPermissionGranted, allRequired=$allRequired")
 
-        // Auto-start VPN if permission is granted but VPN is not running
+        // Auto-start VPN if VPN consent and permission are granted but VPN is not running
         // This handles the case where the user previously granted VPN permission
         // but the app was restarted or the VPN service was stopped
         // Only attempt once to avoid repeatedly trying to start a crashing service
-        if (!isParent && vpnPermissionGranted && preferencesManager.isContentFilteringEnabled && !vpnAutoStartAttempted) {
+        if (!isParent && vpnAllowed && preferencesManager.isContentFilteringEnabled && !vpnAutoStartAttempted) {
             val vpnRunning = ContentFilterVpnService.isVpnRunning(context)
             if (!vpnRunning) {
                 vpnAutoStartAttempted = true
@@ -231,34 +239,10 @@ class PermissionsSetupViewModel @Inject constructor(
     }
 
     /**
-     * Request VPN permission - emits event for Activity to handle
-     */
-    fun requestVpnPermission() {
-        viewModelScope.launch {
-            val prepareIntent = VpnService.prepare(context)
-            if (prepareIntent != null) {
-                _events.emit(PermissionsSetupEvent.RequestVpnPermission(prepareIntent))
-            } else {
-                // Permission already granted, start VPN service
-                startVpnService()
-            }
-        }
-    }
-
-    /**
-     * Called when VPN permission result is received
-     */
-    fun onVpnPermissionResult(granted: Boolean) {
-        if (granted) {
-            startVpnService()
-        }
-        checkPermissions()
-    }
-
-    /**
      * Start VPN service after permission is granted
      */
     private fun startVpnService() {
+        if (!VpnConsentGate.allowStart(context, "PermissionsSetupViewModel")) return
         try {
             val intent = Intent(context, ContentFilterVpnService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

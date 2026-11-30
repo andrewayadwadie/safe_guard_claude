@@ -37,6 +37,8 @@ import com.safeguard.parentalcontrol.presentation.settings.SettingsScreen
 import com.safeguard.parentalcontrol.presentation.settings.TextMonitoringSettingsScreen
 import com.safeguard.parentalcontrol.presentation.setup.ConsentScreen
 import com.safeguard.parentalcontrol.presentation.setup.PermissionsSetupScreen
+import com.safeguard.parentalcontrol.presentation.setup.VpnDisclosureScreen
+import com.safeguard.parentalcontrol.presentation.setup.VpnDisclosureSession
 import com.safeguard.parentalcontrol.presentation.splash.SplashScreen
 import com.safeguard.parentalcontrol.presentation.wordlist.WordListScreen
 import com.safeguard.parentalcontrol.util.DeepLinkHolder
@@ -50,6 +52,11 @@ private const val FORGOT_PASSWORD_FLOW_ROUTE = "forgot_password_flow"
 
 /** Result key set on the Login entry when a password reset completes. */
 private const val PASSWORD_RESET_SUCCESS_KEY = "password_reset_success"
+
+/** Origins of the Safe Browsing (VPN) disclosure route (contracts/vpn-disclosure-route.md). */
+const val ORIGIN_SETUP = "setup"
+const val ORIGIN_APP_START = "app_start"
+const val ORIGIN_NOTIFICATION = "notification"
 
 /** Set on the Dashboard entry when a child's account was deleted, so it reloads its data (FR-023). */
 private const val CHILDREN_CHANGED_KEY = "children_changed"
@@ -76,6 +83,11 @@ sealed class Screen(val route: String) {
     data object Dashboard : Screen("dashboard")
     data object DeviceSetup : Screen("device_setup")
     data object Consent : Screen("consent")
+
+    /** Dedicated Safe Browsing (VPN) disclosure; `origin` is one of the ORIGIN_* constants. */
+    data object VpnDisclosure : Screen("vpn_disclosure/{origin}") {
+        fun createRoute(origin: String): String = "vpn_disclosure/$origin"
+    }
     data object PermissionsSetup : Screen("permissions_setup/{isFromSetupFlow}") {
         fun createRoute(isFromSetupFlow: Boolean = false): String = "permissions_setup/$isFromSetupFlow"
     }
@@ -173,10 +185,28 @@ sealed class Screen(val route: String) {
 fun SafeGuardNavGraph(
     navController: NavHostController = rememberNavController(),
     isLoggedIn: Boolean = false,
+    // Child device set up (monitoring consented) but without Safe Browsing (VPN) consent: show
+    // the VPN disclosure on app open until it is accepted (feature 018, US4 / FR-015).
+    needsVpnDisclosure: Boolean = false,
     startDestination: String = Screen.Splash.route,
     deepLinkHolder: DeepLinkHolder
 ) {
     val pendingDeepLink by deepLinkHolder.pending.collectAsStateWithLifecycle()
+    val vpnDisclosureRequested by VpnDisclosureSession.notificationRequest.collectAsStateWithLifecycle()
+
+    // The "Safe Browsing needs approval" notification was tapped (feature 018, FR-019): open the
+    // VPN disclosure once. On a cold start this wins over the app-open disclosure: Splash is
+    // replaced, so only one disclosure is shown. Reset in the same effect so recreation does not
+    // open it twice.
+    LaunchedEffect(vpnDisclosureRequested, isLoggedIn) {
+        if (!vpnDisclosureRequested || !isLoggedIn) return@LaunchedEffect
+        val onSplash = navController.currentDestination?.route == Screen.Splash.route
+        navController.navigate(Screen.VpnDisclosure.createRoute(ORIGIN_NOTIFICATION)) {
+            if (onSplash) popUpTo(Screen.Splash.route) { inclusive = true }
+            launchSingleTop = true
+        }
+        VpnDisclosureSession.notificationRequest.value = false
+    }
 
     // A violation notification was tapped while a session is live: go straight to the alert.
     // Consumed in the same effect, so screen recreation (rotation) finds nothing pending and
@@ -196,7 +226,19 @@ fun SafeGuardNavGraph(
         composable(Screen.Splash.route) {
             SplashScreen(
                 onFinished = {
-                    val next = if (isLoggedIn) Screen.Dashboard.route else Screen.Login.route
+                    // Existing installs without VPN consent see the VPN disclosure first, unless
+                    // "Not now" was tapped since this UI launch or the approval notification is
+                    // already opening it (one disclosure only).
+                    val next = if (isLoggedIn && needsVpnDisclosure &&
+                        !VpnDisclosureSession.dismissed &&
+                        !VpnDisclosureSession.notificationRequestPending
+                    ) {
+                        Screen.VpnDisclosure.createRoute(ORIGIN_APP_START)
+                    } else if (isLoggedIn) {
+                        Screen.Dashboard.route
+                    } else {
+                        Screen.Login.route
+                    }
                     navController.navigate(next) {
                         popUpTo(Screen.Splash.route) { inclusive = true }
                     }
@@ -312,7 +354,6 @@ fun SafeGuardNavGraph(
                         popUpTo(Screen.Consent.route) { inclusive = true }
                     }
                 },
-                onNavigateBack = { navController.popBackStack() },
                 onNavigateToPrivacyPolicy = { navController.navigate(Screen.Legal.createRoute("privacy")) }
             )
         }
@@ -336,7 +377,32 @@ fun SafeGuardNavGraph(
                         popUpTo(Screen.PermissionsSetup.route) { inclusive = true }
                     }
                 },
+                onOpenVpnDisclosure = {
+                    navController.navigate(Screen.VpnDisclosure.createRoute(ORIGIN_SETUP))
+                },
                 isFromSetupFlow = isFromSetupFlow
+            )
+        }
+
+        // Dedicated Safe Browsing (VPN) disclosure. The only screen that may launch Android's
+        // VPN dialog; reached from the Permissions Setup VPN card, on app open while consent is
+        // missing, and from the "Safe Browsing needs approval" notification.
+        composable(
+            route = Screen.VpnDisclosure.route,
+            arguments = listOf(navArgument("origin") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val origin = backStackEntry.arguments?.getString("origin") ?: ORIGIN_SETUP
+            VpnDisclosureScreen(
+                origin = origin,
+                onDone = {
+                    if (origin == ORIGIN_SETUP || navController.previousBackStackEntry != null) {
+                        navController.popBackStack()
+                    } else {
+                        navController.navigate(Screen.Dashboard.route) {
+                            popUpTo(Screen.VpnDisclosure.route) { inclusive = true }
+                        }
+                    }
+                }
             )
         }
 

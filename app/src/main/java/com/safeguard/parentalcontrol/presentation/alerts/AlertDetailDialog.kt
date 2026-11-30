@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.safeguard.parentalcontrol.data.model.Alert
@@ -69,7 +70,7 @@ fun AlertDetailDialog(
             ) {
                 DetailRow("Message", alert.message)
                 DetailRow("Alert ID", alert.id.toString())
-                DetailRow("Type", humanize(alert.alertType.name))
+                DetailRow("Type", alertLabel(alert))
                 DetailRow("Severity", humanize(alert.severity.name))
                 DetailRow("Device ID", alert.deviceId.toString())
                 DetailRow("User ID", alert.userId.toString())
@@ -147,8 +148,19 @@ private fun severityVisuals(severity: AlertSeverity): Pair<ImageVector, Color> =
 }
 
 /** `INAPPROPRIATE_TEXT` / `package_name` -> `Inappropriate Text` / `Package Name`. */
-private fun humanize(raw: String): String =
-    raw.lowercase().split('_').joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
+private fun humanize(raw: String): String = AlertLabels.humanize(raw)
+
+/**
+ * What this alert is called, which is not always what its `alert_type` says.
+ *
+ * One `alert_type` carries several unrelated events - an auto-start alert and a
+ * device-claimed-by-another-account alert both travel as `device_admin_disabled` - so the
+ * server's reason and title decide the label and the type is only the backstop.
+ * See [AlertLabels].
+ */
+@Composable
+private fun alertLabel(alert: Alert): String =
+    AlertLabels.labelResFor(alert)?.let { stringResource(it) } ?: AlertLabels.fallbackLabel(alert)
 
 /**
  * Render a metadata value the way a person reads it.

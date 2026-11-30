@@ -139,7 +139,22 @@ class CustomWordRepository @Inject constructor(
         val deviceToken = deviceRepository.ensureDeviceToken() ?: return@withContext false
 
         try {
-            val result = safeApiCall { apiService.syncWordLists(deviceToken) }
+            var result = safeApiCall { apiService.syncWordLists(deviceToken) }
+
+            // A 403 here is the credential, not the word lists. "Device is inactive" means this
+            // handset's row was replaced when another account signed in, and one re-registration
+            // makes the call work again. "Device is suspended" is left alone deliberately: the
+            // cached lists stay in force, because a server-side refusal must never widen what a
+            // child can see.
+            (result as? NetworkResult.Error)?.let { error ->
+                if (deviceRepository.handleDeviceTokenRejection(error.code, error.message)) {
+                    val freshToken = deviceRepository.ensureDeviceToken()
+                    if (freshToken != null) {
+                        Timber.w("Word list sync: device token re-issued, retrying once")
+                        result = safeApiCall { apiService.syncWordLists(freshToken) }
+                    }
+                }
+            }
 
             result.onSuccess { response ->
                 // Save to local cache

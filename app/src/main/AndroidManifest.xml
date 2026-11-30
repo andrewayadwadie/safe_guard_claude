@@ -37,10 +37,17 @@
     <!-- VPN Permission -->
     <uses-permission android:name="android.permission.BIND_VPN_SERVICE" />
     
-    <!-- Read Images (for NSFW detection) -->
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="32" />
+    <!-- Photo and video read permissions are deliberately NOT declared (Google Play "use the
+         system photo picker" policy, flagged on versionCodes 12 and 13). tools:node="remove"
+         also strips them if any library manifest tries to merge them back in.
+
+         Gallery scanning for image detection depended on READ_MEDIA_IMAGES and is switched off
+         by Constants.GALLERY_SCAN_ENABLED. Re-adding these permissions requires an approved
+         Play Console declaration first. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove" />
 
     <!-- All-files access (MANAGE_EXTERNAL_STORAGE) is deliberately NOT declared and must never be
          reintroduced.
@@ -52,7 +59,8 @@
          it can be.
 
          What replaced it:
-         - Reading the child's photos for detection: READ_MEDIA_IMAGES above, requested at runtime.
+         - Reading the child's photos for detection: was READ_MEDIA_IMAGES; now removed and the
+           gallery scan is off (Constants.GALLERY_SCAN_ENABLED).
          - Replacing, restoring or deleting a flagged image: folder access the parent grants once per
            picture folder through the system document picker, held by MediaWriteAccess.
 

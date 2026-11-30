@@ -16,8 +16,10 @@ import com.safeguard.parentalcontrol.data.repository.AuthRepository
 import com.safeguard.parentalcontrol.data.repository.ContentFilterRepository
 import com.safeguard.parentalcontrol.data.repository.DeviceRepository
 import com.safeguard.parentalcontrol.data.repository.ScreenTimeRepository
+import com.safeguard.parentalcontrol.data.repository.ScreenTimeRulesRepository
 import com.safeguard.parentalcontrol.R
 import com.safeguard.parentalcontrol.util.AccessibilityServiceHelper
+import com.safeguard.parentalcontrol.util.AppLockPipe
 import com.safeguard.parentalcontrol.util.LocaleHelper
 import com.safeguard.parentalcontrol.util.PreferencesManager
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -85,6 +87,7 @@ class DashboardViewModel @Inject constructor(
     private val screenTimeRepository: ScreenTimeRepository,
     private val alertRepository: AlertRepository,
     private val contentFilterRepository: ContentFilterRepository,
+    private val screenTimeRulesRepository: ScreenTimeRulesRepository,
     private val preferencesManager: PreferencesManager
 ) : AndroidViewModel(application) {
 
@@ -374,9 +377,15 @@ class DashboardViewModel @Inject constructor(
      * Load content filter settings for a device (parent only)
      */
     private suspend fun loadContentFilterSettings(deviceId: Int) {
+        // A platform is shown as on if either half of the switch is in place. Reading the domain
+        // filter alone would have reported "off" for a platform whose apps are locked, and the
+        // next toggle would then have sent the opposite of what the parent saw.
+        val lockedPlatforms = lockedPlatformsFromRules(deviceId)
+
         when (val result = contentFilterRepository.getContentFilter(deviceId)) {
             is NetworkResult.Success -> {
-                val blockedPlatforms = SocialMediaPlatform.getBlockedPlatforms(result.data.blockedDomains)
+                val blockedPlatforms =
+                    SocialMediaPlatform.getBlockedPlatforms(result.data.blockedDomains) + lockedPlatforms
                 _uiState.update {
                     it.copy(
                         contentFilterEnabled = result.data.isActive,
@@ -391,8 +400,8 @@ class DashboardViewModel @Inject constructor(
                     _uiState.update {
                         it.copy(
                             contentFilterEnabled = true,
-                            blockSocialMediaEnabled = false,
-                            blockedSocialMediaPlatforms = emptySet()
+                            blockSocialMediaEnabled = lockedPlatforms.isNotEmpty(),
+                            blockedSocialMediaPlatforms = lockedPlatforms
                         )
                     }
                 }
@@ -400,6 +409,19 @@ class DashboardViewModel @Inject constructor(
             else -> {}
         }
     }
+
+    /**
+     * The platforms whose apps are locked on [deviceId], or none if the rules cannot be read.
+     *
+     * A device with no rules row answers 404 and a device that is not this parent's answers 403.
+     * Neither is worth an error on the dashboard: both mean "nothing is locked yet".
+     */
+    private suspend fun lockedPlatformsFromRules(deviceId: Int): Set<SocialMediaPlatform> =
+        when (val rules = screenTimeRulesRepository.getScreenTimeRules(deviceId)) {
+            is NetworkResult.Success ->
+                SocialMediaPlatform.getLockedPlatforms(rules.data?.blockedApps)
+            else -> emptySet()
+        }
 
     /**
      * Toggle content filtering for selected device (parent only)
@@ -445,6 +467,93 @@ class DashboardViewModel @Inject constructor(
     }
 
     /**
+     * Lock or unlock the apps belonging to [platforms] on the child's device.
+     *
+     * The dashboard switch used to write blocked *domains* only, which are enforced by the DNS
+     * filter. A child who opens the installed YouTube, WhatsApp or Facebook app never resolves a
+     * blocked domain, so the switch looked on and the app opened anyway. Locking an app is a
+     * different enforcement path entirely - the child's enforcement loop matches the foreground
+     * package against `blocked_apps` in the screen-time rules - so the switch has to write both.
+     *
+     * The list is rebuilt rather than appended to:
+     *  - packages the parent locked by hand on the screen-time screen are preserved untouched;
+     *  - packages belonging to *any* platform are dropped first, then the selected platforms'
+     *    packages are added back, so unticking a platform really unlocks every one of its
+     *    variants and re-ticking one closes variants that were missing before.
+     *
+     * @return true when the child will enforce the selection, false when it will not (the error
+     *   is already in [DashboardUiState.error]).
+     */
+    private suspend fun syncPlatformAppLocks(
+        deviceId: Int,
+        platforms: Set<SocialMediaPlatform>
+    ): Boolean {
+        val selected = SocialMediaPlatform.getPackagesForPlatforms(platforms)
+        val everyPlatformPackage = SocialMediaPlatform.getPackagesForPlatforms(
+            SocialMediaPlatform.values().toList()
+        ).toSet()
+
+        val existing = when (val current = screenTimeRulesRepository.getScreenTimeRules(deviceId)) {
+            is NetworkResult.Success -> current.data
+            is NetworkResult.Error -> {
+                AppLockPipe.e("SOCIAL read rules deviceId=$deviceId failed http=${current.code ?: -1}")
+                _uiState.update { it.copy(error = current.message) }
+                return false
+            }
+            else -> null
+        }
+
+        val manualLocks = (existing?.blockedApps ?: emptyList())
+            .filterNot { everyPlatformPackage.contains(it) }
+        val desired = (manualLocks + selected).distinct()
+
+        AppLockPipe.i(
+            "SOCIAL deviceId=$deviceId platforms=${platforms.size} " +
+                "packages=${selected.size} kept=${manualLocks.size} -> blocked_apps=${desired.size}"
+        )
+
+        // No rules row yet: a device the parent has never given a screen-time rule to. Create it
+        // carrying the locks, then assert is_active, whose default on a new row is the backend's
+        // to choose and enforcement is gated on it.
+        if (existing == null) {
+            val created = screenTimeRulesRepository.createScreenTimeRules(
+                deviceId = deviceId,
+                blockedApps = desired
+            )
+            if (created is NetworkResult.Error) {
+                AppLockPipe.e("SOCIAL create rules deviceId=$deviceId failed http=${created.code ?: -1}")
+                _uiState.update { it.copy(error = created.message) }
+                return false
+            }
+        }
+
+        // is_active is asserted only when something is being locked. Clearing the last platform
+        // must not switch the parent's whole screen-time policy off behind their back.
+        val assertActive = if (platforms.isNotEmpty()) true else null
+        when (
+            val saved = screenTimeRulesRepository.updateScreenTimeRules(
+                deviceId = deviceId,
+                blockedApps = desired,
+                isActive = assertActive
+            )
+        ) {
+            is NetworkResult.Success -> {
+                AppLockPipe.i(
+                    "SOCIAL saved deviceId=$deviceId blocked_apps=${saved.data.blockedApps?.size ?: 0} " +
+                        "isActive=${saved.data.isActive}"
+                )
+                return true
+            }
+            is NetworkResult.Error -> {
+                AppLockPipe.e("SOCIAL save deviceId=$deviceId failed http=${saved.code ?: -1}")
+                _uiState.update { it.copy(error = saved.message) }
+                return false
+            }
+            else -> return false
+        }
+    }
+
+    /**
      * Toggle social media sub-menu visibility
      */
     fun toggleSocialMediaSubMenu() {
@@ -468,6 +577,14 @@ class DashboardViewModel @Inject constructor(
                 currentPlatforms.remove(platform)
             }
 
+            // The apps first: that is the part the child actually enforces as a lock, and the
+            // part whose absence made this switch do nothing to an installed app. A failure here
+            // leaves the domain filter untouched rather than applying half the selection.
+            if (!syncPlatformAppLocks(deviceId, currentPlatforms)) {
+                _uiState.update { it.copy(isLoadingContentFilter = false) }
+                return@launch
+            }
+
             // Get all domains for the updated platforms
             val allBlockedDomains = SocialMediaPlatform.getDomainsForPlatforms(currentPlatforms.toList())
 
@@ -478,11 +595,11 @@ class DashboardViewModel @Inject constructor(
 
             when (val result = contentFilterRepository.updateContentFilter(deviceId, update)) {
                 is NetworkResult.Success -> {
-                    val blockedPlatforms = SocialMediaPlatform.getBlockedPlatforms(result.data.blockedDomains)
+                    // The app locks are what the switch promises, so they decide what it shows.
                     _uiState.update {
                         it.copy(
-                            blockSocialMediaEnabled = result.data.blockSocialMedia || blockedPlatforms.isNotEmpty(),
-                            blockedSocialMediaPlatforms = blockedPlatforms,
+                            blockSocialMediaEnabled = currentPlatforms.isNotEmpty(),
+                            blockedSocialMediaPlatforms = currentPlatforms,
                             isLoadingContentFilter = false
                         )
                     }
@@ -515,6 +632,11 @@ class DashboardViewModel @Inject constructor(
 
             val allPlatforms = SocialMediaPlatform.values().toSet()
             val allDomains = SocialMediaPlatform.getDomainsForPlatforms(allPlatforms.toList())
+
+            if (!syncPlatformAppLocks(deviceId, allPlatforms)) {
+                _uiState.update { it.copy(isLoadingContentFilter = false) }
+                return@launch
+            }
 
             val update = ContentFilterUpdate(
                 blockSocialMedia = true,
@@ -556,6 +678,11 @@ class DashboardViewModel @Inject constructor(
 
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingContentFilter = true) }
+
+            if (!syncPlatformAppLocks(deviceId, emptySet())) {
+                _uiState.update { it.copy(isLoadingContentFilter = false) }
+                return@launch
+            }
 
             val update = ContentFilterUpdate(
                 blockSocialMedia = false,

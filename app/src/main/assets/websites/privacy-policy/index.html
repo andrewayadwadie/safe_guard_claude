@@ -319,10 +319,13 @@ if(l==='ar'){document.documentElement.lang='ar';document.documentElement.dir='rt
         <li>Enforce internet safety policies configured by the parent or legal guardian.</li>
         <li>Support Haris&#x27;s child safety functionality.</li>
       </ul>
-      <p>Haris&#x27;s VPN operates locally on the protected device. Internet traffic is evaluated locally for the sole purpose of enforcing parental web filtering and safety rules. Under normal operation, Haris does not transmit users&#x27; browsing content, browsing history, or internet traffic to Haris servers for filtering, monitoring, storage, or analysis.</p>
+      <p>Haris&#x27;s VPN operates locally on the protected device. There is no remote VPN server, and the device&#x27;s IP address and location do not change. Only the names of websites the device looks up (DNS lookups) pass through the VPN; other internet traffic does not, and Haris does not read web pages, messages, or the content of other apps.</p>
+      <p>When a website is blocked, an alert containing the website name, the time, and the child&#x27;s and device&#x27;s details is sent to the parent&#x27;s or legal guardian&#x27;s Haris account.</p>
+      <p>Lookups for allowed websites are answered by public DNS providers, such as Google and Cloudflare. Haris does not store allowed lookups or send them to Haris servers.</p>
       <p>Haris does not use the VPN to:</p>
       <ul>
         <li>Route internet traffic through Haris servers.</li>
+        <li>Show advertising, or redirect or monetize internet traffic.</li>
         <li>Provide commercial VPN services.</li>
         <li>Record or store users&#x27; browsing sessions.</li>
         <li>Monitor internet activity beyond what is necessary to enforce the parental protection rules selected by the parent or legal guardian.</li>
@@ -330,7 +333,7 @@ if(l==='ar'){document.documentElement.lang='ar';document.documentElement.dir='rt
       </ul>
       <p>The VPN functionality is intended solely to support parental controls and child safety features. It is not designed to anonymize internet traffic, bypass geographic restrictions, or provide general-purpose VPN services.</p>
       <p>All processing performed through the VPN remains subject to the privacy principles described in this Privacy Policy, including Privacy by Design, On-Device AI First, Data Minimization, and Minimum Disclosure.</p>
-      <p>Before requesting VPN permission, Haris provides users with a clear and prominent disclosure explaining why the VPN is required, the child safety features it enables, how internet traffic is processed, and how this processing aligns with the privacy principles described in this Privacy Policy. Users must explicitly grant this permission before the associated features become available.</p>
+      <p>Before requesting VPN permission, Haris shows a dedicated, prominent disclosure, separate from its other disclosures, explaining why the VPN is used, what it checks, what is sent to the parent&#x27;s account, and which DNS providers answer allowed lookups. The VPN starts only after the user explicitly agrees on that disclosure and then grants Android&#x27;s VPN permission. Declining leaves web protection off; it can be reviewed and turned on later.</p>
     </section>
     <section id="section-12" aria-labelledby="section-12-h">
       <h2 id="section-12-h">12. Parent Notifications</h2>

@@ -69,7 +69,7 @@ class BootReceiver : BroadcastReceiver() {
                     checkContentFilteringDirect(context)
                 }
 
-                if (contentFilteringEnabled) {
+                if (contentFilteringEnabled && com.safeguard.parentalcontrol.util.VpnConsentGate.allowStart(context, "BootReceiver")) {
                     startContentFilterVpnService(context)
                 }
 

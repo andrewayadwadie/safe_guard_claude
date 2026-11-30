@@ -30,7 +30,8 @@ import javax.inject.Singleton
 @Singleton
 class ScreenTimeRulesRepository @Inject constructor(
     private val apiService: ApiService,
-    private val preferencesManager: PreferencesManager
+    private val preferencesManager: PreferencesManager,
+    private val deviceRepository: DeviceRepository
 ) {
     // Cached rules for the current device (for child enforcement)
     private val _cachedRules = MutableStateFlow<ScreenTimeRule?>(null)
@@ -48,6 +49,38 @@ class ScreenTimeRulesRepository @Inject constructor(
      * Returns null if no rules configured (404 is treated as "no rules", not an error)
      */
     suspend fun getScreenTimeRules(deviceId: Int): NetworkResult<ScreenTimeRule?> =
+        withContext(Dispatchers.IO) {
+            val result = fetchRules(deviceId)
+            if (result !is NetworkResult.Error || !result.code.isStaleDeviceRecord()) {
+                return@withContext result
+            }
+            if (!isOwnRecord(deviceId)) {
+                return@withContext result
+            }
+
+            // The child was refused its own rules. That is the stored device id being wrong,
+            // not the rules being absent, and it is the whole reason nothing gets enforced:
+            // no rules means the enforcement tick returns before it looks at anything.
+            AppLockPipe.w("LOAD deviceId=$deviceId http=${result.code} -> reconcile device record")
+            val reconciled = deviceRepository.reconcileDeviceRecord()
+            if (reconciled == null || reconciled == deviceId) {
+                return@withContext result
+            }
+            AppLockPipe.i("LOAD retry deviceId=$reconciled after reconcile")
+            fetchRules(reconciled)
+        }
+
+    /**
+     * Whether [deviceId] is the record this install itself registered.
+     *
+     * Only that one is a candidate for reconciliation. A parent reading a child's rules can be
+     * refused for reasons that have nothing to do with the device id this handset stores, and
+     * re-registering the parent's phone in answer to that would be nonsense.
+     */
+    private fun isOwnRecord(deviceId: Int): Boolean =
+        preferencesManager.isChild && deviceId == preferencesManager.deviceDbId
+
+    private suspend fun fetchRules(deviceId: Int): NetworkResult<ScreenTimeRule?> =
         withContext(Dispatchers.IO) {
             Timber.d("=== FETCHING SCREEN TIME RULES for device $deviceId ===")
             try {

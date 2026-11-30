@@ -165,11 +165,30 @@
     <string name="consent_photos_title">الصور والوسائط</string>
     <string name="consent_photos_detail">يتم فحص الصور على هذا الجهاز لتمويه المحتوى الصريح.</string>
     <string name="consent_web_title">نشاط الويب</string>
-    <string name="consent_web_detail">يتم تصفية عناوين الويب لحظر المواقع غير اللائقة. يقوم VPN محلي بذلك على الجهاز.</string>
+    <!-- 018: pending owner approval -->
+    <string name="consent_web_detail">يتم فحص أسماء المواقع لحظر المواقع غير اللائقة. يستخدم التصفح الآمن شبكة VPN محلية ويطلب موافقتك بشكل منفصل قبل تفعيله.</string>
     <string name="consent_ondevice_notice">يتم التحليل على هذا الجهاز. تُرسل الأحداث والتنبيهات المُبلّغ عنها إلى حساب ولي الأمر في حارس لمراجعتها. يُعرض لطفلك إشعار بأن المراقبة نشطة.</string>
     <string name="consent_privacy_link">اطّلع على سياسة الخصوصية الخاصة بنا</string>
     <string name="consent_checkbox_label">أنا ولي أمر أو وصي هذا الطفل، وأوافق على مراقبة حارس لهذا الجهاز كما هو موضح أعلاه.</string>
     <string name="consent_accept_button">فهمت وأوافق</string>
+    <!-- 018: pending owner approval -->
+    <string name="consent_declined_title">لم يتم إعداد المراقبة</string>
+    <string name="consent_declined_body">لا يستطيع حارس حماية هذا الجهاز حتى يراجع ولي الأمر أو الوصي الموافقة على المراقبة ويقبلها.</string>
+    <string name="consent_declined_review">مراجعة الموافقة</string>
+
+    <!-- Safe Browsing (VPN) disclosure (feature 018) -->
+    <!-- 018: pending owner approval -->
+    <string name="vpn_disclosure_title">التصفح الآمن يستخدم شبكة VPN</string>
+    <string name="vpn_disclosure_intro">يستخدم حارس خدمة VpnService في نظام أندرويد لحظر المواقع الضارة ومواقع البالغين على هذا الجهاز.</string>
+    <string name="vpn_disclosure_point_local">ينشئ حارس شبكة VPN محلية على هذا الجهاز. لا يوجد خادم VPN بعيد، ولا يتغير عنوان IP الخاص بك أو موقعك.</string>
+    <string name="vpn_disclosure_point_dns_only">يفحص فقط أسماء المواقع التي يستعلم عنها هذا الجهاز (DNS). ولا يقرأ صفحات الويب أو الرسائل أو التطبيقات الأخرى.</string>
+    <string name="vpn_disclosure_point_blocked_alert">عند حظر موقع، يُرسل تنبيه يتضمن اسم الموقع والوقت وبيانات هذا الطفل وهذا الجهاز إلى حساب ولي الأمر في حارس.</string>
+    <string name="vpn_disclosure_point_public_dns">تتم الإجابة عن استعلامات المواقع المسموح بها عبر خدمات DNS عامة (Google وCloudflare). ولا يخزّنها حارس ولا يرسلها إلى خوادمه.</string>
+    <string name="vpn_disclosure_point_no_ads">لا يستخدم حارس شبكة VPN أبداً للإعلانات أو لإعادة توجيه حركة الإنترنت أو تحقيق الربح منها.</string>
+    <string name="vpn_disclosure_agree">أوافق وأتابع</string>
+    <string name="vpn_disclosure_not_now">ليس الآن</string>
+    <string name="vpn_approval_notif_title">التصفح الآمن بحاجة إلى موافقة</string>
+    <string name="vpn_approval_notif_text">فعّل ولي الأمر التصفح الآمن. اضغط للمراجعة والتفعيل.</string>
 
     <!-- Setup: Permissions -->
     <string name="permissions_setup_title">إعداد الأذونات</string>
@@ -185,7 +204,9 @@
     <string name="permissions_battery_title">تحسين البطارية</string>
     <string name="permissions_battery_desc">مطلوب لمنع نظام أندرويد من إيقاف حارس في الخلفية. بدون هذا، قد تتوقف مراقبة النصوص بشكل غير متوقع.</string>
     <string name="permissions_vpn_title">تصفية المحتوى عبر VPN</string>
-    <string name="permissions_vpn_desc">مطلوب لتصفية المحتوى لحظر المواقع غير اللائقة. يستخدم حارس VPN محلياً لتصفية محتوى الويب - لا تُرسل أي بيانات إلى خوادم خارجية.</string>
+    <!-- 018: pending owner approval -->
+    <string name="permissions_vpn_desc">يحظر المواقع غير اللائقة باستخدام شبكة VPN محلية على هذا الجهاز. تُرسل تنبيهات المواقع المحظورة إلى حساب ولي الأمر في حارس.</string>
+    <string name="permissions_vpn_off">التصفح الآمن متوقف. اضغط للمراجعة والتفعيل.</string>
     <string name="permissions_phone_title">المكالمات الهاتفية</string>
     <string name="permissions_phone_desc">مطلوب للسماح بالمكالمات الهاتفية أثناء وقت النوم وحدود وقت الشاشة. سيتمكن طفلك دائماً من إجراء واستقبال مكالمات الطوارئ.</string>
     <string name="permissions_media_title">الصور والوسائط</string>
@@ -841,6 +862,12 @@
     <string name="violation_type_screen_time_limit">حد وقت الشاشة</string>
     <string name="violation_type_app_blocked">تطبيق محظور</string>
     <string name="violation_type_device_admin_disabled">تم تعطيل الحماية</string>
+
+    <!-- Device ownership: this handset's device record was claimed by another child account -->
+    <string name="device_reregistration_title">يلزم تسجيل الدخول مرة أخرى على هذا الجهاز</string>
+    <string name="device_reregistration_message">تم تسجيل الدخول إلى هذا الجهاز بحساب آخر، لذلك لم يعد SafeGuard قادرًا على إرسال التقارير إلى ولي الأمر. افتح SafeGuard وسجّل الدخول مرة أخرى لاستعادة إرسال التقارير.</string>
+    <!-- Alert label for metadata.reason = device_claimed_by_other_account -->
+    <string name="alert_reason_device_claimed_by_other_account">تم تسجيل دخول الجهاز إلى حساب آخر</string>
     <string name="violation_type_unknown">مخالفة</string>
 
     <!-- Parent reachability banner (notifications disabled) -->

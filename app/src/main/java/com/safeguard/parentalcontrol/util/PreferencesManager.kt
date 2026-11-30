@@ -110,6 +110,20 @@ class PreferencesManager @Inject constructor(
         get() = encryptedPrefs.getBoolean(Constants.KEY_IS_DEVICE_REGISTERED, false)
         set(value) = encryptedPrefs.edit().putBoolean(Constants.KEY_IS_DEVICE_REGISTERED, value).apply()
 
+    /**
+     * This install's device row is deactivated and could not be replaced automatically.
+     *
+     * Set only after a re-registration attempt has failed, so it means "a person has to do
+     * something", not "the network was down". While it is true, nothing authenticated by
+     * `X-Device-Token` can be delivered: alerts cannot be reported and word lists cannot be
+     * synced. Enforcement of the last known rules deliberately continues regardless - a dead
+     * credential must not become the thing that unlocks a child's phone.
+     */
+    var deviceNeedsReRegistration: Boolean
+        get() = encryptedPrefs.getBoolean(Constants.KEY_DEVICE_NEEDS_REREGISTRATION, false)
+        set(value) = encryptedPrefs.edit()
+            .putBoolean(Constants.KEY_DEVICE_NEEDS_REREGISTRATION, value).apply()
+
     // Cached "this child account has at least one linked parent" state, refreshed from
     // GET /family/parents at service start. The monitoring gate reads this cached value
     // so it is deterministic at startup and works offline. Defaults to false so a fresh
@@ -126,6 +140,20 @@ class PreferencesManager @Inject constructor(
         set(value) = encryptedPrefs.edit().putBoolean(Constants.KEY_MONITORING_CONSENT_GRANTED, value).apply()
 
     /**
+     * Set only by the Safe Browsing disclosure's Agree action. Cleared on logout by clearAll().
+     * Never set by migrateMonitoringConsentIfNeeded().
+     */
+    var vpnDisclosureAccepted: Boolean
+        get() = encryptedPrefs.getBoolean(Constants.KEY_VPN_DISCLOSURE_ACCEPTED, false)
+        set(value) = encryptedPrefs.edit().putBoolean(Constants.KEY_VPN_DISCLOSURE_ACCEPTED, value).apply()
+
+    // Epoch ms of the last "Safe Browsing needs approval" notification (24 h throttle,
+    // VpnConsentGate). Cleared on logout by clearAll().
+    var vpnApprovalNotifiedAt: Long
+        get() = encryptedPrefs.getLong(Constants.KEY_VPN_APPROVAL_NOTIFIED_AT, 0L)
+        set(value) = encryptedPrefs.edit().putLong(Constants.KEY_VPN_APPROVAL_NOTIFIED_AT, value).apply()
+
+    /**
      * Single source of truth for whether monitoring services may run on this device.
      * Requires a logged-in, registered device whose parent has consented to monitoring.
      * Every auto-start path (boot, restart, sync, app open) and every monitoring service
@@ -133,6 +161,13 @@ class PreferencesManager @Inject constructor(
      */
     val shouldRunMonitoring: Boolean
         get() = isLoggedIn && isDeviceRegistered && monitoringConsentGranted
+
+    /**
+     * Whether the Safe Browsing VPN may run: monitoring is allowed AND the parent accepted the
+     * dedicated VPN disclosure. Every VPN start path checks this via VpnConsentGate.
+     */
+    val shouldRunVpn: Boolean
+        get() = shouldRunMonitoring && vpnDisclosureAccepted
 
     // Login State
     var isLoggedIn: Boolean
@@ -214,15 +249,48 @@ class PreferencesManager @Inject constructor(
         deviceName: String? = null,
         deviceToken: String? = null
     ) {
-        this.deviceId = deviceId
-        this.deviceDbId = deviceDbId
-        this.deviceName = deviceName ?: android.os.Build.MODEL
-        // Only overwrite a stored token when the backend actually returned one, so a response
-        // that omits it can never blank out a working credential.
+        // One transaction, not five. The row id and the token that authenticates it are a pair:
+        // a crash or a concurrent reader between two separate commits could see a new id beside
+        // the previous row's token, which every device-authenticated call would then be refused
+        // for. Both land together or neither does.
+        val editor = encryptedPrefs.edit()
+            .putString(Constants.KEY_DEVICE_ID, deviceId)
+            .putInt(Constants.KEY_DEVICE_DB_ID, deviceDbId)
+            .putString(Constants.KEY_DEVICE_NAME, deviceName ?: android.os.Build.MODEL)
+            .putBoolean(Constants.KEY_IS_DEVICE_REGISTERED, true)
+            // A row that is being stored afresh is by definition one the backend just served,
+            // so whatever made this install look unregisterable no longer holds.
+            .putBoolean(Constants.KEY_DEVICE_NEEDS_REREGISTRATION, false)
+
+        val previousDbId = this.deviceDbId
         if (!deviceToken.isNullOrBlank()) {
-            this.deviceToken = deviceToken
+            editor.putString(Constants.KEY_DEVICE_TOKEN, deviceToken)
+        } else if (previousDbId != deviceDbId) {
+            // A different row with no token to go with it. The stored token belongs to the row
+            // this install is leaving behind - the backend deactivates that one when a device is
+            // claimed by another account - so keeping it would pair a live id with a credential
+            // that is certain to be refused. Drop it and let the token recovery path re-issue.
+            editor.remove(Constants.KEY_DEVICE_TOKEN)
         }
-        this.isDeviceRegistered = true
+        // Same row, no token in the response: keep the working credential rather than blank it.
+
+        editor.apply()
+    }
+
+    /**
+     * Discard the stored `device_token`, keeping everything else about this install.
+     *
+     * For the one case where the credential is known to be dead rather than merely unlucky:
+     * the backend has answered that this token's row is deactivated. Only the token goes.
+     *
+     * [isDeviceRegistered] deliberately stays true even though the credential is gone, because
+     * [shouldRunMonitoring] gates on it: clearing it would stop the monitoring service outright
+     * and a refused credential would have become the thing that unmonitors a child. [deviceDbId]
+     * stays for the same reason - the enforcement loop needs it to keep reading rules, and a
+     * genuinely wrong id is what `reconcileDeviceRecord` is for.
+     */
+    fun clearDeviceToken() {
+        encryptedPrefs.edit().remove(Constants.KEY_DEVICE_TOKEN).apply()
     }
 
     /**

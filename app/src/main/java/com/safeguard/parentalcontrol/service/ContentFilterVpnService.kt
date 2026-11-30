@@ -35,14 +35,21 @@ import java.nio.channels.DatagramChannel
 import javax.inject.Inject
 
 /**
- * VPN service for content filtering using DNS interception
+ * Local, on-device VPN for Safe Browsing (content filtering by DNS interception).
  *
- * How it works:
- * 1. All traffic is routed through the VPN
- * 2. DNS queries (UDP port 53) are intercepted
- * 3. Domain names are extracted from DNS queries
- * 4. Blocked domains receive a fake response (0.0.0.0)
- * 5. Allowed domains are forwarded to real DNS servers
+ * There is no remote VPN server. How it works:
+ * 1. Only the IP addresses of well-known public DNS resolvers are routed into the VPN (see the
+ *    Builder in startVpn()); all other traffic never enters the tunnel and goes out normally.
+ * 2. The system resolvers are set to Google (8.8.8.8) and Cloudflare (1.1.1.1), so the device's
+ *    DNS lookups (UDP port 53) arrive here.
+ * 3. The domain name is read from each lookup; nothing else (no page content) is inspected.
+ * 4. Blocked domains get a fake answer (0.0.0.0) and a blocked-site alert is sent to the
+ *    parent's Haris account.
+ * 5. Allowed lookups are forwarded to public DNS (Google 8.8.8.8 / 8.8.4.4, then Cloudflare
+ *    1.1.1.1; see realDnsServers) and the answer is returned. Allowed lookups are not stored
+ *    or sent to Haris servers.
+ *
+ * May only start with the dedicated VPN consent (VpnConsentGate, feature 018).
  */
 @AndroidEntryPoint
 class ContentFilterVpnService : VpnService() {
@@ -281,11 +288,12 @@ class ContentFilterVpnService : VpnService() {
             return START_NOT_STICKY
         }
 
-        // Consent gate: content filtering must not run until the parent has accepted
-        // the in-app monitoring disclosure (Play Prominent Disclosure & Consent).
+        // VPN consent gate: the VPN must not run until the parent has accepted both the
+        // monitoring disclosure and the dedicated Safe Browsing (VPN) disclosure (Play
+        // Prominent Disclosure & Consent, VpnService policy). Logged under "VpnConsent".
         // startForeground above satisfies the startForegroundService contract first.
-        if (!preferencesManager.shouldRunMonitoring) {
-            Timber.w("VPN service start blocked: monitoring consent not granted")
+        if (!com.safeguard.parentalcontrol.util.VpnConsentGate.allowStart(this, "ContentFilterVpnService")) {
+            Timber.w("VPN service start blocked: VPN consent not granted")
             stopSelf()
             return START_NOT_STICKY
         }
@@ -1903,6 +1911,7 @@ class ContentFilterVpnService : VpnService() {
             "ContentFilterVpnService received foreground-service timeout " +
                 "(startId=$startId, fgsType=$fgsType). Attempting graceful restart."
         )
+        if (!com.safeguard.parentalcontrol.util.VpnConsentGate.allowStart(applicationContext, "ContentFilterVpnService.onTimeout")) { super.onTimeout(startId, fgsType); return }
         try {
             val restartIntent = Intent(applicationContext, ContentFilterVpnService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

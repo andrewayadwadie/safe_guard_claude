@@ -22,6 +22,7 @@ import androidx.navigation.compose.rememberNavController
 import com.safeguard.parentalcontrol.data.account.AccountDeletionCoordinator
 import com.safeguard.parentalcontrol.presentation.navigation.SafeGuardNavGraph
 import com.safeguard.parentalcontrol.presentation.navigation.Screen
+import com.safeguard.parentalcontrol.presentation.setup.VpnDisclosureSession
 import com.safeguard.parentalcontrol.presentation.theme.SafeGuardTheme
 import com.safeguard.parentalcontrol.service.MonitoringService
 import com.safeguard.parentalcontrol.util.AlertPipe
@@ -99,6 +100,19 @@ class MainActivity : ComponentActivity() {
             pushTokenSyncScheduler.schedule()
         }
 
+        // A fresh UI launch counts as "app open" for the Safe Browsing disclosure, even when the
+        // monitoring service kept the process alive; "Not now" only lasts until then (feature
+        // 018, FR-015, research R4). Recreation (rotation) keeps the dismissal.
+        if (savedInstanceState == null) {
+            VpnDisclosureSession.dismissed = false
+        }
+        val needsVpnDisclosure = !preferencesManager.isParent &&
+            preferencesManager.shouldRunMonitoring &&
+            !preferencesManager.vpnDisclosureAccepted
+        if (needsVpnDisclosure) {
+            Timber.tag("VpnConsent").w("vpn_consent_missing_on_open")
+        }
+
         // Cold start from a notification tap.
         handleDeepLinkIntent(intent)
 
@@ -110,6 +124,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     SafeGuardApp(
                         isLoggedIn = tokenManager.isLoggedIn(),
+                        needsVpnDisclosure = needsVpnDisclosure,
                         tokenManager = tokenManager,
                         deepLinkHolder = deepLinkHolder
                     )
@@ -149,6 +164,16 @@ class MainActivity : ComponentActivity() {
     private fun handleDeepLinkIntent(intent: Intent?) {
         if (intent == null) return
 
+        // "Safe Browsing needs approval" notification (feature 018, FR-019): open the VPN
+        // disclosure. Child devices only, and only while the VPN consent is still missing.
+        if (intent.getStringExtra(Constants.EXTRA_NAV_TARGET) == Constants.NAV_TARGET_VPN_DISCLOSURE) {
+            if (!preferencesManager.isParent && !preferencesManager.vpnDisclosureAccepted) {
+                VpnDisclosureSession.notificationRequest.value = true
+                Timber.tag("VpnConsent").d("approval_notification_tapped")
+            }
+            return
+        }
+
         val alertIdExtra = intent.getIntExtra(Constants.EXTRA_ALERT_ID, -1).takeIf { it > 0 }
         val targetsAlerts = intent.getStringExtra(Constants.EXTRA_NAV_TARGET) == Constants.NAV_TARGET_ALERTS
         // An alert id on its own is target enough — there is nowhere else it could mean.
@@ -176,6 +201,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun SafeGuardApp(
     isLoggedIn: Boolean,
+    needsVpnDisclosure: Boolean,
     tokenManager: TokenManager,
     deepLinkHolder: DeepLinkHolder
 ) {
@@ -213,6 +239,7 @@ fun SafeGuardApp(
     SafeGuardNavGraph(
         navController = navController,
         isLoggedIn = isLoggedIn,
+        needsVpnDisclosure = needsVpnDisclosure,
         startDestination = Screen.Splash.route,
         deepLinkHolder = deepLinkHolder
     )

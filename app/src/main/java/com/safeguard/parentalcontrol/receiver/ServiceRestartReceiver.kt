@@ -71,7 +71,7 @@ class ServiceRestartReceiver : BroadcastReceiver() {
 
             // Check VPN service if content filtering is enabled
             val contentFilteringEnabled = prefs.getBoolean(Constants.KEY_CONTENT_FILTERING_ENABLED, false)
-            if (contentFilteringEnabled && !ContentFilterVpnService.isVpnRunning(context)) {
+            if (contentFilteringEnabled && !ContentFilterVpnService.isVpnRunning(context) && com.safeguard.parentalcontrol.util.VpnConsentGate.allowStart(context, "ServiceRestartReceiver")) {
                 Timber.w("ServiceRestartReceiver: VPN service not running but content filtering enabled - restarting")
                 val vpnIntent = Intent(context, ContentFilterVpnService::class.java)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

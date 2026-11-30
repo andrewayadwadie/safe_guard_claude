@@ -173,11 +173,29 @@
     <string name="consent_photos_title">Photos &amp; images</string>
     <string name="consent_photos_detail">Images are scanned on this device to blur explicit content.</string>
     <string name="consent_web_title">Web activity</string>
-    <string name="consent_web_detail">Web addresses are filtered to block inappropriate sites. A local VPN does this on-device.</string>
+    <string name="consent_web_detail">Website names are checked to block inappropriate sites. Safe Browsing uses a local VPN and asks for your separate consent before it turns on.</string>
     <string name="consent_ondevice_notice">Analysis happens on this device. Flagged events and alerts are sent to the parent\'s Haris account so you can review them. Your child is shown a notice that monitoring is active.</string>
     <string name="consent_privacy_link">Read our Privacy Policy</string>
     <string name="consent_checkbox_label">I am this child\'s parent or guardian, and I consent to Haris monitoring this device as described above.</string>
     <string name="consent_accept_button">I Understand &amp; Consent</string>
+    <!-- Shown in place of the consent when it is cancelled (feature 018, US5 / FR-017). -->
+    <string name="consent_declined_title">Monitoring is not set up</string>
+    <string name="consent_declined_body">Haris cannot protect this device until a parent or guardian reviews and accepts the monitoring consent.</string>
+    <string name="consent_declined_review">Review consent</string>
+
+    <!-- Safe Browsing (VPN) disclosure (feature 018, Google Play VpnService policy). Approved text, verbatim. -->
+    <string name="vpn_disclosure_title">Safe Browsing uses a VPN</string>
+    <string name="vpn_disclosure_intro">Haris uses Android\'s VpnService to block harmful and adult websites on this device.</string>
+    <string name="vpn_disclosure_point_local">Haris creates a local VPN on this device. There is no remote VPN server, and your IP address and location do not change.</string>
+    <string name="vpn_disclosure_point_dns_only">It checks only the names of websites this device looks up (DNS). It does not read web pages, messages or other apps.</string>
+    <string name="vpn_disclosure_point_blocked_alert">When a website is blocked, an alert with the website name, the time, and this child\'s and device\'s details is sent to the parent\'s Haris account.</string>
+    <string name="vpn_disclosure_point_public_dns">Lookups for allowed websites are answered by public DNS services (Google and Cloudflare). Haris does not store them or send them to its servers.</string>
+    <string name="vpn_disclosure_point_no_ads">Haris never uses the VPN for ads or to redirect or monetize traffic.</string>
+    <string name="vpn_disclosure_agree">Agree &amp; continue</string>
+    <string name="vpn_disclosure_not_now">Not now</string>
+    <!-- Shown on the child device when a VPN start was blocked for lack of VPN consent (FR-019). -->
+    <string name="vpn_approval_notif_title">Safe Browsing needs approval</string>
+    <string name="vpn_approval_notif_text">A parent turned on Safe Browsing. Tap to review and turn it on.</string>
 
     <!-- Setup: Permissions -->
     <string name="permissions_setup_title">Setup Permissions</string>
@@ -193,7 +211,8 @@
     <string name="permissions_battery_title">Battery Optimization</string>
     <string name="permissions_battery_desc">Required to prevent Android from killing Haris in the background. Without this, text monitoring may stop working unexpectedly.</string>
     <string name="permissions_vpn_title">VPN Content Filtering</string>
-    <string name="permissions_vpn_desc">Required for content filtering to block inappropriate websites. Haris uses a local VPN to filter web content - no data is sent to external servers.</string>
+    <string name="permissions_vpn_desc">Blocks inappropriate websites using a local VPN on this device. Blocked-site alerts are sent to the parent\'s Haris account.</string>
+    <string name="permissions_vpn_off">Safe Browsing is off. Tap to review and turn on.</string>
     <string name="permissions_phone_title">Phone Calls</string>
     <string name="permissions_phone_desc">Required to allow phone calls during bedtime and screen time limits. Your child will always be able to make and receive emergency calls.</string>
     <string name="permissions_media_title">Photos &amp; Media</string>
@@ -869,6 +888,12 @@
     <string name="violation_type_screen_time_limit">Screen time limit</string>
     <string name="violation_type_app_blocked">Blocked app</string>
     <string name="violation_type_device_admin_disabled">Protection disabled</string>
+
+    <!-- Device ownership: this handset's device record was claimed by another child account -->
+    <string name="device_reregistration_title">Sign in again on this device</string>
+    <string name="device_reregistration_message">This device was signed in to a different account, so SafeGuard can no longer report to the parent. Open SafeGuard and sign in again to restore protection reporting.</string>
+    <!-- Alert label for metadata.reason = device_claimed_by_other_account -->
+    <string name="alert_reason_device_claimed_by_other_account">Device signed in to another account</string>
     <!-- Shown when the backend reports a violation type this app version does not know -->
     <string name="violation_type_unknown">Violation</string>
 

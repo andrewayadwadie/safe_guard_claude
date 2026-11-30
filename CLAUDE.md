@@ -1,6 +1,6 @@
 <!-- SPECKIT START -->
-Active feature: Parent App Lock Reliably Enforced on the Child Device (parent auto-save per control, explicit empty-array wire format, child-side durable rule store enforced before any network call, one push-triggered refresh path, non-silent Usage Access handling, single AppLock log tag).
-Plan: specs/017-app-lock-enforcement/plan.md
-Spec: specs/017-app-lock-enforcement/spec.md
+Active feature: Dedicated Safe Browsing (VPN) Disclosure and Consent (separate VPN consent flag, full-screen disclosure before Android's VPN dialog, one VpnConsentGate guard on every VPN start path, disclosure on every cold app open until accepted, throttled approval notification, truthful VPN text incl. privacy policy section 11, single VpnConsent log tag).
+Plan: specs/018-vpn-consent-disclosure/plan.md
+Spec: specs/018-vpn-consent-disclosure/spec.md
 For technologies, project structure, shell commands, and other context, read the current plan.
 <!-- SPECKIT END -->

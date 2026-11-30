@@ -32,6 +32,7 @@ import com.safeguard.parentalcontrol.R
 import com.safeguard.parentalcontrol.presentation.designsystem.mirrorInRtl
 import com.safeguard.parentalcontrol.util.AccessibilityServiceHelper
 import com.safeguard.parentalcontrol.util.BlurEnforcement
+import com.safeguard.parentalcontrol.util.Constants
 import com.safeguard.parentalcontrol.util.MediaReadAccess
 import kotlinx.coroutines.flow.collectLatest
 import timber.log.Timber
@@ -47,18 +48,14 @@ import timber.log.Timber
 fun PermissionsSetupScreen(
     onNavigateBack: () -> Unit,
     onAllPermissionsGranted: () -> Unit,
+    // Opens the dedicated Safe Browsing (VPN) disclosure. The VPN card never launches Android's
+    // VPN dialog itself: only the disclosure's "Agree & continue" does (feature 018).
+    onOpenVpnDisclosure: () -> Unit,
     isFromSetupFlow: Boolean = false, // True when coming from device registration, false when from Settings
     viewModel: PermissionsSetupViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
-
-    // VPN permission launcher
-    val vpnPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        viewModel.onVpnPermissionResult(result.resultCode == Activity.RESULT_OK)
-    }
 
     // Phone state permission launcher
     val phoneStatePermissionLauncher = rememberLauncherForActivityResult(
@@ -97,9 +94,6 @@ fun PermissionsSetupScreen(
     LaunchedEffect(Unit) {
         viewModel.events.collectLatest { event ->
             when (event) {
-                is PermissionsSetupEvent.RequestVpnPermission -> {
-                    vpnPermissionLauncher.launch(event.prepareIntent)
-                }
                 is PermissionsSetupEvent.RequestPhoneStatePermission -> {
                     phoneStatePermissionLauncher.launch(Manifest.permission.READ_PHONE_STATE)
                 }
@@ -126,9 +120,12 @@ fun PermissionsSetupScreen(
         }
     }
 
-    // Only auto-navigate during initial setup flow, not when accessed from Settings
-    LaunchedEffect(uiState.allRequiredPermissionsGranted, isFromSetupFlow) {
-        if (isFromSetupFlow && uiState.allRequiredPermissionsGranted && !uiState.isParent && !uiState.isLoading) {
+    // Only auto-navigate during initial setup flow, not when accessed from Settings.
+    // Safe Browsing is not required (FR-009), but while it is off the parent stays here so the
+    // VPN card is not skipped; the "Continue" button below still lets them leave without it.
+    LaunchedEffect(uiState.allRequiredPermissionsGranted, uiState.vpnPermissionGranted, isFromSetupFlow) {
+        if (isFromSetupFlow && uiState.allRequiredPermissionsGranted && uiState.vpnPermissionGranted &&
+            !uiState.isParent && !uiState.isLoading) {
             Timber.d("All permissions granted during setup flow, navigating to dashboard")
             // Small delay for user to see the success state
             kotlinx.coroutines.delay(500)
@@ -199,18 +196,21 @@ fun PermissionsSetupScreen(
 
             // Progress indicator
             if (!uiState.isParent) {
-                val grantedCount = listOf(
+                // The photo row only exists while the gallery scan is enabled.
+                val countedPermissions = listOfNotNull(
                     uiState.accessibilityEnabled,
                     uiState.usageStatsEnabled,
                     uiState.overlayEnabled,
                     uiState.batteryOptimizationDisabled,
                     uiState.vpnPermissionGranted,
                     uiState.phoneStatePermissionGranted,
-                    uiState.mediaPermissionGranted
-                ).count { it }
+                    uiState.mediaPermissionGranted.takeIf { Constants.GALLERY_SCAN_ENABLED }
+                )
+                val totalCount = countedPermissions.size
+                val grantedCount = countedPermissions.count { it }
 
                 LinearProgressIndicator(
-                    progress = grantedCount / 7f,
+                    progress = grantedCount / totalCount.toFloat(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(8.dp),
@@ -220,7 +220,7 @@ fun PermissionsSetupScreen(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = stringResource(R.string.permissions_granted_count, grantedCount, 7),
+                    text = stringResource(R.string.permissions_granted_count, grantedCount, totalCount),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -322,15 +322,21 @@ fun PermissionsSetupScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // VPN permission (required for content filtering)
+            // Safe Browsing (VPN). Optional (FR-009); while off, tapping opens the dedicated
+            // disclosure, never Android's VPN dialog directly (feature 018).
             PermissionCard(
                 title = stringResource(R.string.permissions_vpn_title),
-                description = viewModel.getVpnDescription(),
+                description = if (uiState.vpnPermissionGranted) {
+                    viewModel.getVpnDescription()
+                } else {
+                    stringResource(R.string.permissions_vpn_off)
+                },
                 icon = Icons.Default.VpnKey,
                 isGranted = uiState.vpnPermissionGranted,
-                isRequired = true,
+                isRequired = false,
                 onRequestPermission = {
-                    viewModel.requestVpnPermission()
+                    // On = consent + OS permission + VPN running: nothing left to do.
+                    if (!uiState.vpnPermissionGranted) onOpenVpnDisclosure()
                 }
             )
 
@@ -350,76 +356,81 @@ fun PermissionsSetupScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Media permission (for sexting prevention).
-            // A partial grant ("Select photos" on Android 14+) is shown as not granted, with its own
-            // explanation, because a hand-picked selection cannot contain images that arrive later.
-            PermissionCard(
-                title = stringResource(R.string.permissions_media_title),
-                description = when {
-                    uiState.imageProtection.read == MediaReadAccess.PARTIAL ->
-                        stringResource(R.string.permissions_media_partial_desc)
-                    android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R ->
-                        stringResource(R.string.permissions_media_desc_r_plus)
-                    else -> viewModel.getMediaDescription()
-                },
-                icon = Icons.Default.Image,
-                isGranted = uiState.mediaPermissionGranted,
-                isRequired = true,
-                onRequestPermission = {
-                    viewModel.requestMediaPermission()
-                }
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Picture-folder access. Only shown once the parent has turned Maximum Protection on and
-            // photos can actually be read — asking for folders the app has no use for yet, or cannot
-            // read anything in, would send the parent to fix the wrong thing.
-            if (uiState.imageProtection.blur == BlurEnforcement.NO_GRANT ||
-                uiState.imageProtection.blur == BlurEnforcement.REVOKED
-            ) {
+            // Photo rows (media permission, picture folders, Downloads notice) exist only while the
+            // gallery scan is enabled. The photo permission is no longer declared, so asking for it
+            // would open a prompt that can never be granted.
+            if (Constants.GALLERY_SCAN_ENABLED) {
+                // Media permission (for sexting prevention).
+                // A partial grant ("Select photos" on Android 14+) is shown as not granted, with its own
+                // explanation, because a hand-picked selection cannot contain images that arrive later.
                 PermissionCard(
-                    title = stringResource(R.string.permissions_folder_title),
-                    description = if (uiState.imageProtection.blur == BlurEnforcement.REVOKED) {
-                        stringResource(R.string.permissions_folder_revoked)
-                    } else {
-                        stringResource(R.string.permissions_folder_desc)
+                    title = stringResource(R.string.permissions_media_title),
+                    description = when {
+                        uiState.imageProtection.read == MediaReadAccess.PARTIAL ->
+                            stringResource(R.string.permissions_media_partial_desc)
+                        android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R ->
+                            stringResource(R.string.permissions_media_desc_r_plus)
+                        else -> viewModel.getMediaDescription()
                     },
-                    icon = Icons.Default.Folder,
-                    isGranted = false,
-                    // Blurring is opt-in, so a missing folder grant must never block setup.
-                    isRequired = false,
+                    icon = Icons.Default.Image,
+                    isGranted = uiState.mediaPermissionGranted,
+                    isRequired = true,
                     onRequestPermission = {
-                        viewModel.requestNextFolderAccess()
+                        viewModel.requestMediaPermission()
                     }
                 )
 
                 Spacer(modifier = Modifier.height(12.dp))
-            }
 
-            // The one capability this app cannot offer: Android refuses to grant the Downloads
-            // folder to any app, so images saved there are detected and reported but never blurred.
-            // Said once, when blurring first starts working — not repeated on every alert.
-            if (uiState.showDownloadBlurNotice) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
+                // Picture-folder access. Only shown once the parent has turned Maximum Protection on and
+                // photos can actually be read — asking for folders the app has no use for yet, or cannot
+                // read anything in, would send the parent to fix the wrong thing.
+                if (uiState.imageProtection.blur == BlurEnforcement.NO_GRANT ||
+                    uiState.imageProtection.blur == BlurEnforcement.REVOKED
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = stringResource(R.string.permissions_download_blur_notice),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        TextButton(onClick = { viewModel.onDownloadBlurNoticeShown() }) {
-                            Text(stringResource(R.string.permissions_download_blur_notice_ack))
+                    PermissionCard(
+                        title = stringResource(R.string.permissions_folder_title),
+                        description = if (uiState.imageProtection.blur == BlurEnforcement.REVOKED) {
+                            stringResource(R.string.permissions_folder_revoked)
+                        } else {
+                            stringResource(R.string.permissions_folder_desc)
+                        },
+                        icon = Icons.Default.Folder,
+                        isGranted = false,
+                        // Blurring is opt-in, so a missing folder grant must never block setup.
+                        isRequired = false,
+                        onRequestPermission = {
+                            viewModel.requestNextFolderAccess()
                         }
-                    }
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                // The one capability this app cannot offer: Android refuses to grant the Downloads
+                // folder to any app, so images saved there are detected and reported but never blurred.
+                // Said once, when blurring first starts working — not repeated on every alert.
+                if (uiState.showDownloadBlurNotice) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = stringResource(R.string.permissions_download_blur_notice),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            TextButton(onClick = { viewModel.onDownloadBlurNoticeShown() }) {
+                                Text(stringResource(R.string.permissions_download_blur_notice_ack))
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
             }
 
             // Optional notification permission

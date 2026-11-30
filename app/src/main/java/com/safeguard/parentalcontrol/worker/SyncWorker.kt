@@ -268,6 +268,7 @@ class SyncWorker @AssistedInject constructor(
      * Start the VPN content filtering service
      */
     private fun startVpnService() {
+        if (!com.safeguard.parentalcontrol.util.VpnConsentGate.allowStart(applicationContext, "SyncWorker")) return
         try {
             val intent = Intent(applicationContext, ContentFilterVpnService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
