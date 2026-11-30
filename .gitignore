@@ -72,3 +72,4 @@ Thumbs.db
 *.bak
 *~
 tools/legal-sites/out/
+.kilo/
